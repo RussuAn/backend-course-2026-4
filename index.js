@@ -1,11 +1,11 @@
 const { Command } = require("commander");
 const { XMLBuilder } = require("fast-xml-parser");
 const fs = require("fs");
+const fsPromises = require("fs/promises");
 const http = require("http");
 const url = require("url");
 
 const program = new Command();
-
 
 program.configureOutput({
   outputError: (str, write) => {
@@ -30,43 +30,40 @@ if (!fs.existsSync(options.input)) {
   process.exit(1);
 }
 
-function readJSON(filePath) {
-  return new Promise((resolve, reject) => {
-    fs.readFile(filePath, "utf8", (err, data) => {
-      if (err) return reject(err);
-      try {
-        const items = data
-          .split("\n")
-          .filter(line => line.trim())
-          .map(line => JSON.parse(line));
-        resolve(items);
-      } catch (parseErr) {
-        reject(parseErr);
-      }
-    });
-  });
+async function readJSON(filePath) {
+  const data = await fsPromises.readFile(filePath, "utf8");
+  return data.split("\n").filter(line => line.trim()).map(line => JSON.parse(line));
 }
 
 function filterCars(cars, query) {
   let filtered = cars;
-
-  if (query.cylinders === "true") {
-    filtered = filtered.map(car => ({
-      model: car.model,
-      cyl: car.cyl,
-      mpg: car.mpg
-    }));
-  }
 
   if (query.max_mpg) {
     const threshold = parseFloat(query.max_mpg);
     filtered = filtered.filter(car => car.mpg < threshold);
   }
 
+  filtered = filtered.map(car => {
+    const resultCar = {
+      model: car.model,
+      mpg: car.mpg
+    };
+    if (query.cylinders === "true") {
+      resultCar.cyl = car.cyl;
+    }
+    return resultCar;
+  });
+
   return filtered;
 }
 
 const server = http.createServer(async (req, res) => {
+  if (req.url === '/favicon.ico') {
+    res.writeHead(204);
+    res.end();
+    return;
+  }
+  
   try {
     const query = url.parse(req.url, true).query;
 
@@ -77,9 +74,12 @@ const server = http.createServer(async (req, res) => {
     const builder = new XMLBuilder({ ignoreAttributes: false, format: true });
     const xmlData = builder.build({ cars: { car: cars } });
 
+    await fsPromises.writeFile("output.xml", xmlData, "utf8");
+
     res.writeHead(200, { "Content-Type": "application/xml" });
     res.end(xmlData);
   } catch (err) {
+    console.error(err);
     res.writeHead(500, { "Content-Type": "text/plain" });
     res.end("Error reading or processing file\n");
   }
